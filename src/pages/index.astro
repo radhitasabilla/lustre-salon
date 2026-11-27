@@ -82,33 +82,39 @@ const midtransClientKey = import.meta.env.PUBLIC_MIDTRANS_CLIENT_KEY;
           <img src="/images/logo.png" alt="Lustre Salon" />
         </a>
 
-        <ul class="nav-links">
-          <li><a href="#home">Home</a></li>
-          <li><a href="#about">About</a></li>
-          <li><a href="#services">Services</a></li>
-          <li><a href="#gallery">Gallery</a></li>
-          <li><a href="#testimonials">Reviews</a></li>
-        </ul>
+        <button class="nav-toggle" type="button" aria-label="Buka menu" aria-expanded="false" aria-controls="primary-navigation">
+          <i class="fa-solid fa-bars" aria-hidden="true"></i>
+        </button>
 
-        <div class="nav-actions">
-          {currentUser ? (
-            <>
-              {userProfile?.role === 'admin' ? (
-                <a href="/admin" class="auth-link">Dashboard Admin</a>
-              ) : (
-                <a href="/my-bookings" class="auth-outline">Pesanan Saya</a>
-              )}
-              <a href="/api/auth/logout" style="color: white; font-size: 13px; text-decoration: none;">Logout</a>
-            </>
-          ) : (
-            <a href="/login" class="auth-link">Login</a>
-          )}
+        <div class="nav-menu" id="primary-navigation">
+          <ul class="nav-links">
+            <li><a href="#home">Home</a></li>
+            <li><a href="#about">About</a></li>
+            <li><a href="#services">Services</a></li>
+            <li><a href="#gallery">Gallery</a></li>
+            <li><a href="#testimonials">Reviews</a></li>
+          </ul>
 
-          <div class="navbar-cart">
-            <a href="#" id="cart-icon">
-              <i class="fa-solid fa-bag-shopping"></i>
-              <span id="cart-count">0</span>
-            </a>
+          <div class="nav-actions">
+            {currentUser ? (
+              <>
+                {userProfile?.role === 'admin' ? (
+                  <a href="/admin" class="auth-link">Dashboard Admin</a>
+                ) : (
+                  <a href="/my-bookings" class="auth-outline">Pesanan Saya</a>
+                )}
+                <a href="/api/auth/logout" style="color: white; font-size: 13px; text-decoration: none;">Logout</a>
+              </>
+            ) : (
+              <a href="/login" class="auth-link">Login</a>
+            )}
+
+            <div class="navbar-cart">
+              <a href="#" id="cart-icon">
+                <i class="fa-solid fa-bag-shopping"></i>
+                <span id="cart-count">0</span>
+              </a>
+            </div>
           </div>
         </div>
 
@@ -426,10 +432,32 @@ const midtransClientKey = import.meta.env.PUBLIC_MIDTRANS_CLIENT_KEY;
     <script define:vars={{ isLoggedIn: !!currentUser }}>
       const navbar = document.querySelector('.navbar');
       const hero = document.querySelector('.hero');
+      const navToggle = document.querySelector('.nav-toggle');
 
       function updateNavbarState() {
         navbar.classList.toggle('navbar--compact', hero.getBoundingClientRect().bottom <= 0);
       }
+
+      function closeMobileMenu() {
+        navbar.classList.remove('navbar--menu-open');
+        navToggle.setAttribute('aria-expanded', 'false');
+        navToggle.setAttribute('aria-label', 'Buka menu');
+        navToggle.innerHTML = '<i class="fa-solid fa-bars" aria-hidden="true"></i>';
+      }
+
+      navToggle.addEventListener('click', () => {
+        const isOpen = navbar.classList.toggle('navbar--menu-open');
+        navToggle.setAttribute('aria-expanded', String(isOpen));
+        navToggle.setAttribute('aria-label', isOpen ? 'Tutup menu' : 'Buka menu');
+        navToggle.innerHTML = `<i class="fa-solid fa-${isOpen ? 'xmark' : 'bars'}" aria-hidden="true"></i>`;
+      });
+
+      navbar.querySelectorAll('.nav-menu a[href^="#"]').forEach((link) => {
+        link.addEventListener('click', closeMobileMenu);
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeMobileMenu();
+      });
 
       window.addEventListener('scroll', updateNavbarState, { passive: true });
       updateNavbarState();
