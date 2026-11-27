@@ -12,6 +12,13 @@
     "astro": "astro"
   },
   "dependencies": {
-    "astro": "^7.4.12"
+    "@astrojs/node": "^11.1.13",
+    "@supabase/supabase-js": "^2.119.0",
+    "astro": "^7.4.12",
+    "midtrans-client": "^1.4.3",
+    "sweetalert2": "^11.26.25"
+  },
+  "devDependencies": {
+    "@types/midtrans-client": "^1.4.0"
   }
 }

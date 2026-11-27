@@ -1,0 +1,416 @@
+---
+import { supabase, supabaseAdmin } from '../../lib/supabase';
+import '../../styles/admin.css';
+
+// Proteksi halaman: hanya admin yang boleh masuk
+const accessToken = Astro.cookies.get('sb-access-token')?.value;
+if (!accessToken) return Astro.redirect('/login');
+
+const { data: { user } } = await supabase.auth.getUser(accessToken);
+if (!user) return Astro.redirect('/login');
+
+const { data: profile } = await supabaseAdmin.from('profiles').select('role').eq('id', user.id).single();
+if (profile?.role !== 'admin') return Astro.redirect('/');
+
+// Ambil data bookings & services dari Supabase (READ)
+const { data: bookings } = await supabaseAdmin.from('bookings').select('*').order('created_at', { ascending: false });
+const { data: services } = await supabaseAdmin.from('services').select('*').order('id', { ascending: true });
+
+const totalBooking = bookings?.length || 0;
+const pendingBooking = bookings?.filter((b) => b.booking_status === 'pending').length || 0;
+const completedBooking = bookings?.filter((b) => b.booking_status === 'completed').length || 0;
+---
+
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lustre Salon Admin</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  </head>
+  <body>
+    <div class="container">
+      <aside class="sidebar">
+        <a class="sidebar-brand" href="/" aria-label="Lustre Salon">
+          <img src="/images/logo.png" alt="Lustre Salon" />
+        </a>
+        <nav class="sidebar-nav" aria-label="Admin navigation">
+          <a class="sidebar-link active" href="#overview" aria-label="Dashboard" title="Dashboard">
+            <i class="fa-solid fa-house"></i>
+          </a>
+          <a class="sidebar-link" href="#bookings" aria-label="Bookings" title="Bookings">
+            <i class="fa-regular fa-calendar"></i>
+          </a>
+          <a class="sidebar-link" href="#services-admin" aria-label="Services" title="Services">
+            <i class="fa-solid fa-scissors"></i>
+          </a>
+        </nav>
+        <div class="sidebar-bottom">
+          <a class="sidebar-link" href="/" aria-label="View website" title="View website">
+            <i class="fa-solid fa-globe"></i>
+          </a>
+          <a class="sidebar-link logout-link" href="/api/auth/logout" aria-label="Logout" title="Logout">
+            <i class="fa-solid fa-right-from-bracket"></i>
+          </a>
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="header">
+          <div>
+            <span class="header-kicker">LUSTRE SALON · ADMIN</span>
+            <h1>Dashboard</h1>
+            <p>Manage bookings and salon services from one place.</p>
+          </div>
+          <div class="admin-profile">
+            <span class="profile-avatar">LS</span>
+            <span><b>Lustre Salon</b><small>Administrator</small></span>
+          </div>
+        </div>
+
+        <div class="dashboard-layout" id="overview">
+          <div class="dashboard-main">
+            <section class="dashboard">
+              <div class="card stat-card stat-total">
+                <span class="stat-icon"><i class="fa-solid fa-calendar-check"></i></span>
+                <div><h3>Total Booking</h3><h2>{totalBooking}</h2><p>All appointments</p></div>
+              </div>
+              <div class="card stat-card stat-pending">
+                <span class="stat-icon"><i class="fa-regular fa-clock"></i></span>
+                <div><h3>Pending Booking</h3><h2>{pendingBooking}</h2><p>Awaiting completion</p></div>
+              </div>
+              <div class="card stat-card stat-completed">
+                <span class="stat-icon"><i class="fa-solid fa-check"></i></span>
+                <div><h3>Completed</h3><h2>{completedBooking}</h2><p>Finished appointments</p></div>
+              </div>
+            </section>
+          </div>
+
+          <aside class="dashboard-side">
+            <div class="side-panel-heading">
+              <h2>Recent Bookings</h2>
+              <a href="#bookings">View all</a>
+            </div>
+            {(bookings || []).slice(0, 4).map((b) => (
+              <div class="recent-booking">
+                <span class="recent-avatar">{(b.customer_name || 'Guest').slice(0, 1).toUpperCase()}</span>
+                <span class="recent-customer">
+                  <b>{b.customer_name || 'Guest'}</b>
+                  <small>{b.booking_date} · {b.booking_time}</small>
+                </span>
+                <i class={`fa-solid ${b.booking_status === 'completed' ? 'fa-circle-check status-ok' : 'fa-circle status-waiting'}`}></i>
+              </div>
+            ))}
+            {(bookings || []).length === 0 && <p class="no-recent-bookings">No bookings yet.</p>}
+            <div class="service-summary">
+              <span class="service-summary-icon"><i class="fa-solid fa-scissors"></i></span>
+              <span><small>Active services</small><b>{(services || []).length}</b></span>
+            </div>
+          </aside>
+        </div>
+
+        <!-- TABEL BOOKINGS (READ, UPDATE, DELETE) -->
+        <section class="table-box" id="bookings">
+          <div class="title"><h2>Recent Bookings</h2></div>
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Customer</th>
+                <th>Layanan</th>
+                <th>Jadwal</th>
+                <th>Total</th>
+                <th>Bayar</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(bookings || []).map((b) => (
+                <tr>
+                  <td><b>{b.id}</b></td>
+                  <td>{b.customer_name}<br /><small>{b.customer_phone}</small></td>
+                  <td>{b.items.map((i: any) => `${i.name} (x${i.qty})`).join(', ')}</td>
+                  <td>{b.booking_date}<br /><small>{b.booking_time}</small></td>
+                  <td>Rp{b.total_price.toLocaleString('id-ID')}</td>
+                  <td><span class={b.payment_status === 'paid' ? 'completed' : 'pending'}>{b.payment_status}</span></td>
+                  <td><span class={b.booking_status === 'completed' ? 'completed' : 'pending'}>{b.booking_status}</span></td>
+                  <td>
+                    {b.booking_status === 'pending' && (
+                      <button class="complete btn-complete" data-id={b.id}>Complete</button>
+                    )}
+                    <button class="delete btn-del-booking" data-id={b.id}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <!-- TABEL SERVICES (CRUD LAYANAN) -->
+        <section class="table-box" id="services-admin">
+          <div class="title">
+            <h2>Salon Services (CRUD)</h2>
+            <button id="openModal"><i class="fa-solid fa-plus"></i> Add Service</button>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Layanan</th>
+                <th>Durasi</th>
+                <th>Deskripsi</th>
+                <th>Harga</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(services || []).map((s) => (
+                <tr>
+                  <td><b>{s.name}</b></td>
+                  <td>{s.duration}</td>
+                  <td>{s.description}</td>
+                  <td>Rp{s.price.toLocaleString('id-ID')}</td>
+                  <td>
+                    <button
+                      class="complete btn-edit-service"
+                      data-id={s.id}
+                      data-name={s.name}
+                      data-duration={s.duration}
+                      data-description={s.description}
+                      data-price={s.price}
+                      data-image-url={s.image_url}
+                    >Edit</button>
+                    <button class="delete btn-del-service" data-id={s.id}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+
+    <!-- MODAL TAMBAH LAYANAN -->
+    <div class="modal" id="serviceModal">
+      <div class="modal-content">
+        <h2 id="serviceModalTitle">Tambah Layanan Baru</h2>
+        <input type="text" id="srvName" placeholder="Nama Layanan (misal: Manicure)" />
+        <input type="text" id="srvDuration" placeholder="Durasi (misal: 45 Menit)" />
+        <input type="text" id="srvDesc" placeholder="Deskripsi singkat layanan" />
+        <input type="number" id="srvPrice" placeholder="Harga (angka saja, misal: 150000)" />
+        <label class="image-upload" id="imageUpload" for="srvImage">
+          <i class="fa-solid fa-cloud-arrow-up"></i>
+          <span id="imageUploadText">Pilih atau seret file gambar ke sini</span>
+          <small>Format gambar, maksimal 10 MB</small>
+          <input type="file" id="srvImage" accept="image/*" />
+        </label>
+        <img id="imagePreview" class="image-preview" alt="Preview gambar layanan" hidden />
+        <div class="btn-group">
+          <button id="saveService">Simpan</button>
+          <button id="closeModal">Batal</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      import Swal from 'sweetalert2';
+      import 'sweetalert2/dist/sweetalert2.min.css';
+
+      const maxImageSize = 10 * 1024 * 1024;
+      const imageInput = document.getElementById('srvImage') as HTMLInputElement;
+      const imageUpload = document.getElementById('imageUpload')!;
+      const imageUploadText = document.getElementById('imageUploadText')!;
+      const imagePreview = document.getElementById('imagePreview') as HTMLImageElement;
+      const serviceModal = document.getElementById('serviceModal')!;
+      let editingServiceId: string | null = null;
+      let existingImageUrl: string | null = null;
+      let previewObjectUrl: string | null = null;
+
+      async function postAdmin(payload: Record<string, unknown>) {
+        try {
+          const response = await fetch('/api/admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!response.ok) throw new Error('Permintaan tidak berhasil. Silakan coba lagi.');
+          window.location.reload();
+        } catch (error) {
+          await Swal.fire({
+            icon: 'error',
+            title: 'Terjadi kesalahan',
+            text: error instanceof Error ? error.message : 'Silakan coba lagi.',
+            confirmButtonColor: '#b8925d',
+          });
+        }
+      }
+
+      async function postService(formData: FormData) {
+        try {
+          const response = await fetch('/api/admin', { method: 'POST', body: formData });
+          if (!response.ok) {
+            const result = await response.json().catch(() => null);
+            throw new Error(result?.error || 'Permintaan tidak berhasil. Silakan coba lagi.');
+          }
+          window.location.reload();
+        } catch (error) {
+          await Swal.fire({
+            icon: 'error',
+            title: 'Terjadi kesalahan',
+            text: error instanceof Error ? error.message : 'Silakan coba lagi.',
+            confirmButtonColor: '#b8925d',
+          });
+        }
+      }
+
+      function showImagePreview(src: string | null, fileName?: string) {
+        if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+        previewObjectUrl = null;
+        if (src) {
+          imagePreview.src = src;
+          imagePreview.hidden = false;
+        } else {
+          imagePreview.removeAttribute('src');
+          imagePreview.hidden = true;
+        }
+        imageUploadText.textContent = fileName || 'Pilih atau seret file gambar ke sini';
+      }
+
+      function setSelectedImage(file: File | undefined) {
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+          imageInput.value = '';
+          showImagePreview(existingImageUrl);
+          Swal.fire({ icon: 'warning', title: 'File tidak valid', text: 'Pilih file gambar.', confirmButtonColor: '#b8925d' });
+          return;
+        }
+        if (file.size > maxImageSize) {
+          imageInput.value = '';
+          showImagePreview(existingImageUrl);
+          Swal.fire({ icon: 'warning', title: 'Ukuran file terlalu besar', text: 'Ukuran gambar maksimal 10 MB.', confirmButtonColor: '#b8925d' });
+          return;
+        }
+        if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+        previewObjectUrl = URL.createObjectURL(file);
+        imagePreview.src = previewObjectUrl;
+        imagePreview.hidden = false;
+        imageUploadText.textContent = file.name;
+      }
+
+      function resetServiceForm() {
+        editingServiceId = null;
+        existingImageUrl = null;
+        (document.getElementById('serviceModalTitle') as HTMLElement).textContent = 'Tambah Layanan Baru';
+        (document.getElementById('srvName') as HTMLInputElement).value = '';
+        (document.getElementById('srvDuration') as HTMLInputElement).value = '';
+        (document.getElementById('srvDesc') as HTMLInputElement).value = '';
+        (document.getElementById('srvPrice') as HTMLInputElement).value = '';
+        imageInput.value = '';
+        showImagePreview(null);
+      }
+
+      async function confirmAction(title: string, text: string) {
+        const result = await Swal.fire({
+          icon: 'warning',
+          title,
+          text,
+          showCancelButton: true,
+          confirmButtonText: 'Ya, lanjutkan',
+          cancelButtonText: 'Batal',
+          confirmButtonColor: '#b8925d',
+          cancelButtonColor: '#8c6b58',
+          reverseButtons: true,
+        });
+        return result.isConfirmed;
+      }
+
+      document.querySelectorAll('.btn-complete').forEach((btn: HTMLButtonElement) => {
+        btn.onclick = async () => {
+          if (await confirmAction('Selesaikan booking?', 'Status booking akan diubah menjadi selesai.')) {
+            postAdmin({ action: 'complete_booking', id: btn.dataset.id });
+          }
+        };
+      });
+
+      document.querySelectorAll('.btn-del-booking').forEach((btn: HTMLButtonElement) => {
+        btn.onclick = async () => {
+          if (await confirmAction('Hapus booking?', 'Data booking ini akan dihapus permanen.')) {
+            postAdmin({ action: 'delete_booking', id: btn.dataset.id });
+          }
+        };
+      });
+
+      document.querySelectorAll('.btn-del-service').forEach((btn: HTMLButtonElement) => {
+        btn.onclick = async () => {
+          if (await confirmAction('Hapus layanan?', 'Layanan ini akan dihapus dari daftar.')) {
+            postAdmin({ action: 'delete_service', id: Number(btn.dataset.id) });
+          }
+        };
+      });
+
+      document.querySelectorAll('.btn-edit-service').forEach((btn: HTMLButtonElement) => {
+        btn.onclick = () => {
+          resetServiceForm();
+          editingServiceId = btn.dataset.id || null;
+          (document.getElementById('serviceModalTitle') as HTMLElement).textContent = 'Edit Layanan';
+          (document.getElementById('srvName') as HTMLInputElement).value = btn.dataset.name || '';
+          (document.getElementById('srvDuration') as HTMLInputElement).value = btn.dataset.duration || '';
+          (document.getElementById('srvDesc') as HTMLInputElement).value = btn.dataset.description || '';
+          (document.getElementById('srvPrice') as HTMLInputElement).value = btn.dataset.price || '';
+          existingImageUrl = btn.dataset.imageUrl || null;
+          showImagePreview(existingImageUrl);
+          serviceModal.classList.add('active');
+        };
+      });
+
+      document.getElementById('openModal')!.onclick = () => {
+        resetServiceForm();
+        serviceModal.classList.add('active');
+      };
+      document.getElementById('closeModal')!.onclick = () => serviceModal.classList.remove('active');
+
+      document.getElementById('saveService')!.onclick = () => {
+        const name = (document.getElementById('srvName') as HTMLInputElement).value;
+        const duration = (document.getElementById('srvDuration') as HTMLInputElement).value;
+        const description = (document.getElementById('srvDesc') as HTMLInputElement).value;
+        const price = (document.getElementById('srvPrice') as HTMLInputElement).value;
+        if (!name || !price) {
+          Swal.fire({
+            icon: 'warning',
+            title: 'Data belum lengkap',
+            text: 'Nama dan harga wajib diisi.',
+            confirmButtonColor: '#b8925d',
+          });
+          return;
+        }
+        const formData = new FormData();
+        formData.set('action', editingServiceId ? 'edit_service' : 'add_service');
+        if (editingServiceId) formData.set('id', editingServiceId);
+        formData.set('name', name);
+        formData.set('duration', duration);
+        formData.set('description', description);
+        formData.set('price', price);
+        if (imageInput.files?.[0]) formData.set('image', imageInput.files[0]);
+        postService(formData);
+      };
+
+      imageInput.addEventListener('change', () => setSelectedImage(imageInput.files?.[0]));
+      imageUpload.addEventListener('dragover', (event) => {
+        event.preventDefault();
+        imageUpload.classList.add('drag-over');
+      });
+      imageUpload.addEventListener('dragleave', () => imageUpload.classList.remove('drag-over'));
+      imageUpload.addEventListener('drop', (event) => {
+        event.preventDefault();
+        imageUpload.classList.remove('drag-over');
+        const files = (event as DragEvent).dataTransfer?.files;
+        if (!files?.length) return;
+        const transfer = new DataTransfer();
+        transfer.items.add(files[0]);
+        imageInput.files = transfer.files;
+        setSelectedImage(files[0]);
+      });
+    </script>
+  </body>
+</html>

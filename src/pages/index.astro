@@ -1,16 +1,815 @@
 ---
+import { supabase, supabaseAdmin } from '../lib/supabase';
+import '../styles/style.css';
+
+// 1. Cek status login user dari cookie
+const accessToken = Astro.cookies.get('sb-access-token')?.value;
+let currentUser = null;
+let userProfile = null;
+
+if (accessToken) {
+  const { data: { user } } = await supabase.auth.getUser(accessToken);
+  if (user) {
+    currentUser = user;
+    const { data } = await supabaseAdmin.from('profiles').select('*').eq('id', user.id).single();
+    userProfile = data;
+  }
+}
+
+// 2. Ambil daftar layanan salon dari database Supabase (READ)
+const { data: services } = await supabaseAdmin.from('services').select('*').order('id', { ascending: true });
+const { data: testimonials } = await supabaseAdmin
+  .from('testimonials')
+  .select('id, customer_name, rating, comment, created_at')
+  .order('created_at', { ascending: false })
+  .limit(6);
+const testimonialName = userProfile?.full_name || currentUser?.email || '';
+const serviceCategoryGroups = [
+  { id: 'haircut-styling', label: 'Haircut & Styling', keywords: ['haircut', 'styling', 'blowdry', 'blow dry'] },
+  { id: 'hair-color', label: 'Hair Color', keywords: ['color', 'colour', 'highlight', 'balayage'] },
+  { id: 'treatments', label: 'Treatments', keywords: ['treatment', 'creambath', 'cream bath', 'hairspa', 'hair spa', 'keratin', 'rebond', 'wash'] },
+];
+const serviceItems = (services || []).map((service) => {
+  const searchText = `${service.category || ''} ${service.name || ''} ${service.description || ''}`.toLowerCase();
+  const matchingCategory = serviceCategoryGroups.find((category) =>
+    category.keywords.some((keyword) => searchText.includes(keyword)),
+  );
+  return { ...service, categoryId: matchingCategory?.id || 'other' };
+});
+const visibleServiceCategories = [
+  ...serviceCategoryGroups.filter((category) =>
+    serviceItems.some((service) => service.categoryId === category.id),
+  ),
+  ...(serviceItems.some((service) => service.categoryId === 'other')
+    ? [{ id: 'other', label: 'Other' }]
+    : []),
+];
+const midtransClientKey = import.meta.env.PUBLIC_MIDTRANS_CLIENT_KEY;
 ---
 
-<html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-		<link rel="icon" href="/favicon.ico" />
-		<meta name="viewport" content="width=device-width" />
-		<meta name="generator" content={Astro.generator} />
-		<title>Astro</title>
-	</head>
-	<body>
-		<h1>Astro</h1>
-	</body>
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lustre Salon</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" />
+    <!-- Script Midtrans Snap Sandbox -->
+    <script type="text/javascript" src="https://app.sandbox.midtrans.com/snap/snap.js" data-client-key={midtransClientKey}></script>
+    <style>
+      .nav-actions { display: flex; align-items: center; gap: 15px; }
+      .auth-link { padding: 10px 22px; border-radius: 30px; background: #3f332b; color: white; text-decoration: none; font-size: 14px; font-weight: 500; transition: 0.3s; }
+      .auth-link:hover { background: #b8925d; }
+      .auth-outline { padding: 9px 18px; border-radius: 30px; border: 1.5px solid #3f332b; color: #3f332b; text-decoration: none; font-size: 13px; font-weight: 500; }
+      .qty-controls { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+      .qty-btn { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #ccc; background: #f7f2eb; cursor: pointer; font-weight: bold; }
+      .booking-form { margin-top: 15px; padding-top: 15px; border-top: 1px solid #eee; display: flex; flex-direction: column; gap: 10px; }
+      .booking-form label { font-size: 12px; color: #666; font-weight: 500; }
+      .booking-form input, .booking-form select { padding: 10px; border: 1px solid #ddd; border-radius: 10px; font-family: inherit; }
+      .desc-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: none; justify-content: center; align-items: center; z-index: 10000; }
+      .desc-modal.active { display: flex; }
+      .desc-box { background: white; padding: 35px; border-radius: 24px; max-width: 420px; width: 90%; text-align: center; }
+    </style>
+  </head>
+
+  <body>
+    <header>
+      <nav class="navbar">
+        <a class="logo" href="#home" aria-label="Lustre Salon - Home">
+          <img src="/images/logo.png" alt="Lustre Salon" />
+        </a>
+
+        <ul class="nav-links">
+          <li><a href="#home">Home</a></li>
+          <li><a href="#about">About</a></li>
+          <li><a href="#services">Services</a></li>
+          <li><a href="#gallery">Gallery</a></li>
+          <li><a href="#testimonials">Reviews</a></li>
+        </ul>
+
+        <div class="nav-actions">
+          {currentUser ? (
+            <>
+              {userProfile?.role === 'admin' ? (
+                <a href="/admin" class="auth-link">Dashboard Admin</a>
+              ) : (
+                <a href="/my-bookings" class="auth-outline">Pesanan Saya</a>
+              )}
+              <a href="/api/auth/logout" style="color: white; font-size: 13px; text-decoration: none;">Logout</a>
+            </>
+          ) : (
+            <a href="/login" class="auth-link">Login</a>
+          )}
+
+          <div class="navbar-cart">
+            <a href="#" id="cart-icon">
+              <i class="fa-solid fa-bag-shopping"></i>
+              <span id="cart-count">0</span>
+            </a>
+          </div>
+        </div>
+
+      </nav>
+
+      <div class="cart-overlay" id="cartOverlay"></div>
+      <div
+        class="cart-popup"
+        id="cartPopup"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cartTitle"
+        aria-hidden="true"
+      >
+        <div class="cart-items-panel">
+          <div class="cart-header">
+            <div>
+              <span class="cart-kicker">LUSTRE SALON</span>
+              <h2 id="cartTitle">Your Booking</h2>
+            </div>
+            <button id="closeCart" type="button" aria-label="Close booking">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </div>
+
+          <div id="cartItems">
+            <p class="empty-cart">Your booking is waiting for a service.</p>
+          </div>
+
+          <a class="cart-back" href="#services">
+            <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+            Back to services
+          </a>
+        </div>
+
+        <aside class="cart-summary">
+          <span class="cart-summary-kicker">YOUR VISIT</span>
+          <h3>Booking details</h3>
+
+          <div class="booking-form">
+            <div>
+              <label for="bookingDate">Tanggal Kedatangan</label>
+              <input type="date" id="bookingDate" required />
+            </div>
+            <div>
+              <label for="bookingTime">Jam Kedatangan</label>
+              <select id="bookingTime">
+                <option value="10:00">10:00 WIB</option>
+                <option value="13:00">13:00 WIB</option>
+                <option value="15:00">15:00 WIB</option>
+                <option value="17:00">17:00 WIB</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="cart-total">
+            <span>Total</span>
+            <strong id="totalPrice">Rp0</strong>
+          </div>
+          <button id="checkoutBtn" class="checkout-btn" type="button">
+            <span>Bayar &amp; Konfirmasi Booking</span>
+            <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </button>
+          <p class="cart-note">Pembayaran aman diproses pada langkah berikutnya.</p>
+        </aside>
+      </div>
+    </header>
+
+    <!-- MODAL DESKRIPSI LAYANAN -->
+    <div class="desc-modal" id="descModal">
+      <div class="desc-box">
+        <h2 id="modalTitle" style="font-size: 32px; margin-bottom: 8px;"></h2>
+        <span id="modalDuration" style="background: #f4ece2; color: #b8925d; padding: 4px 12px; border-radius: 20px; font-size: 13px;"></span>
+        <p id="modalDesc" style="margin: 20px 0; color: #666; line-height: 1.7; font-size: 14px;"></p>
+        <h3 id="modalPrice" style="color: #b8925d; font-size: 24px; margin-bottom: 20px;"></h3>
+        <button id="closeDesc" class="close-btn" style="width: 100%;">Tutup</button>
+      </div>
+    </div>
+
+    <!-- HERO -->
+    <section class="hero" id="home">
+      <div class="hero-container">
+        <img class="hero-image" src="/images/salon.jpg" alt="Interior Lustre Salon" />
+        <div class="hero-shade"></div>
+        <div class="hero-content">
+          <span class="hero-eyebrow">LUSTRE SALON · HAIR &amp; BEAUTY</span>
+          <h1>A little care.<br />A lot more you.</h1>
+          <p>Thoughtful hair and beauty services, tailored to help you look and feel your best.</p>
+          <a class="hero-button" href="#services">Explore our services</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABOUT -->
+    <section class="about" id="about">
+      <div class="about-intro">
+        <div class="about-text">
+          <span>WELCOME TO LUSTRE SALON</span>
+          <h2>Beauty care,<br />made personal.</h2>
+          <p>At Lustre Salon, every detail is designed to make you feel beautiful, confident, and relaxed. From precision haircuts to luxurious treatments, our experienced stylists deliver personalized services using premium products.</p>
+          <a class="about-link" href="#services">Discover our services <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+        </div>
+
+        <div class="about-card">
+          <img src="/images/about3.jpg" alt="Client with a finished salon hairstyle" />
+          <div class="about-card-caption">
+            <span>YOUR MOMENT OF LUSTRE</span>
+            <h3>Feel beautiful.<br />Feel like you.</h3>
+          </div>
+        </div>
+      </div>
+
+      <div class="about-highlights">
+        <h3>Why Choose Lustre?</h3>
+        <div class="about-info">
+          <div class="about-stat">
+            <i class="fa-solid fa-star" aria-hidden="true"></i>
+            <strong>5+</strong>
+            <span>Years Experience</span>
+          </div>
+          <div class="about-stat">
+            <i class="fa-solid fa-star" aria-hidden="true"></i>
+            <strong>3000+</strong>
+            <span>Happy Clients</span>
+          </div>
+          <div class="about-stat">
+            <i class="fa-solid fa-star" aria-hidden="true"></i>
+            <strong>10+</strong>
+            <span>Professional Services</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SERVICES (DARI SUPABASE) -->
+    <section class="services" id="services">
+      <div class="services-heading">
+        <div class="services-heading-copy">
+          <span>OUR SERVICES</span>
+          <h2>Beauty &amp; Hair Services</h2>
+          <p>Choose a category to find the treatment that feels right for you.</p>
+        </div>
+        <div class="service-filters" role="group" aria-label="Filter services">
+          <button class="service-filter active" type="button" data-filter="all" aria-pressed="true">All</button>
+          {visibleServiceCategories.map((category) => (
+            <button class="service-filter" type="button" data-filter={category.id} aria-pressed="false">
+              {category.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="service-grid">
+        {serviceItems.map((srv) => (
+          <div
+            class="card service-card"
+            data-category={srv.categoryId}
+            data-name={srv.name}
+            data-desc={srv.description || 'Perawatan premium oleh stylist profesional kami.'}
+            data-duration={srv.duration || '60 Menit'}
+            data-price={srv.price}
+          >
+            <img src={srv.image_url} alt={srv.name} />
+            <div class="card-overlay">
+              <div class="service-content">
+                <h3>{srv.name}</h3>
+                <div class="service-hover">
+                  <p>{srv.duration || '60 Menit'}</p>
+                  <span>Rp{srv.price.toLocaleString('id-ID')}</span>
+                  <button class="cart-btn" data-id={srv.id} data-name={srv.name} data-price={srv.price} data-image={srv.image_url}>
+                    <i class="fa-solid fa-bag-shopping"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <!-- GALLERY -->
+    <section class="gallery" id="gallery">
+      <div class="section-title">
+        <span>INSIDE LUSTRE</span>
+        <h2>A little look at the Lustre experience.</h2>
+        <p>Beautiful details, thoughtful care, and styles made just for you.</p>
+      </div>
+      <div class="gallery-container" role="region" aria-label="Lustre Salon gallery">
+        <div class="gallery-track">
+          <article class="gallery-card">
+            <img src="/images/1.jpg" alt="Long layered brunette hairstyle" />
+            <span class="gallery-caption">Soft layers &amp; shape</span>
+          </article>
+          <article class="gallery-card">
+            <img src="/images/2.jpg" alt="Smooth, flowing salon hairstyle" />
+            <span class="gallery-caption">A smooth, effortless finish</span>
+          </article>
+          <article class="gallery-card">
+            <img src="/images/3.jpg" alt="Fresh shoulder-length haircut" />
+            <span class="gallery-caption">A fresh new look</span>
+          </article>
+        </div>
+      </div>
+      <div class="gallery-controls">
+        <button id="galleryPrev" type="button" aria-label="Previous gallery image">
+          <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+        </button>
+        <span id="galleryCount" aria-live="polite">01 / 03</span>
+        <button id="galleryNext" type="button" aria-label="Next gallery image">
+          <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+        </button>
+      </div>
+    </section>
+
+    <!-- TESTIMONIALS -->
+    <section
+      class="testimonial"
+      id="testimonials"
+      data-supabase-url={import.meta.env.PUBLIC_SUPABASE_URL}
+      data-supabase-anon-key={import.meta.env.PUBLIC_SUPABASE_ANON_KEY}
+    >
+      <div class="testimonial-header">
+        <div class="testimonial-rating" role="img" aria-label="5 out of 5 stars">
+          {[...Array(5)].map(() => <i class="fa-solid fa-star" aria-hidden="true"></i>)}
+        </div>
+        <span class="testimonial-eyebrow">KIND WORDS FROM OUR GUESTS</span>
+        <h2>Real moments. Kind words.</h2>
+        <p>A few lovely words shared by our salon guests.</p>
+        <a class="testimonial-button" href="#services">Explore our services</a>
+        {currentUser ? (
+          <button class="testimonial-button review-toggle" id="openReviewForm" type="button">Tulis Ulasan / Write a Review</button>
+        ) : (
+          <a class="testimonial-button review-toggle" href="/login">Login untuk Menulis Ulasan / Log in to Write a Review</a>
+        )}
+      </div>
+
+      <div class="testimonial-grid">
+        {(testimonials || []).map((testimonial) => (
+          <article class="testimonial-card" data-testimonial-id={testimonial.id}>
+            <div class="stars" role="img" aria-label={`${testimonial.rating} out of 5 stars`}>
+              {Array.from({ length: Math.min(5, Math.max(0, Math.floor(Number(testimonial.rating) || 0))) }).map(() => (
+                <i class="fa-solid fa-star" aria-hidden="true"></i>
+              ))}
+            </div>
+            <blockquote>{testimonial.comment}</blockquote>
+            <p class="testimonial-author">{testimonial.customer_name}</p>
+          </article>
+        ))}
+      </div>
+      <p class="testimonial-empty" id="testimonialsEmpty" hidden={(testimonials || []).length > 0}>Belum ada ulasan. Jadilah yang pertama berbagi pengalaman.</p>
+
+      {currentUser && (
+        <form class="review-form" id="reviewForm" hidden>
+          <h3>Bagikan pengalaman Anda</h3>
+          <label for="reviewName">Nama</label>
+          <input id="reviewName" name="customer_name" type="text" maxlength="100" value={testimonialName} readonly required />
+          <label for="reviewRating">Rating</label>
+          <select id="reviewRating" name="rating" required>
+            <option value="5">★★★★★ — 5</option>
+            <option value="4">★★★★☆ — 4</option>
+            <option value="3">★★★☆☆ — 3</option>
+            <option value="2">★★☆☆☆ — 2</option>
+            <option value="1">★☆☆☆☆ — 1</option>
+          </select>
+          <label for="reviewComment">Komentar</label>
+          <textarea id="reviewComment" name="comment" rows="4" maxlength="2000" required></textarea>
+          <p class="review-status" id="reviewStatus" aria-live="polite"></p>
+          <div class="review-actions">
+            <button class="testimonial-button review-submit" type="submit">Kirim Ulasan</button>
+            <button class="testimonial-button review-cancel" id="cancelReviewForm" type="button">Batal</button>
+          </div>
+        </form>
+      )}
+    </section>
+
+    <footer class="site-footer">
+      <div class="footer-main">
+        <div class="footer-brand-column">
+          <a class="footer-brand" href="#home">
+            <img class="footer-logo" src="/images/logo.png" alt="Lustre Salon" />
+            <span>LUSTRE</span>
+          </a>
+          <p>Luxury hair and beauty services designed to help you feel beautiful, confident, and relaxed.</p>
+          <a class="footer-cta" href="#services">Explore our services</a>
+        </div>
+
+        <nav class="footer-column" aria-label="Explore">
+          <h3>Explore</h3>
+          <a href="#home">Home</a>
+          <a href="#about">About us</a>
+          <a href="#services">Services</a>
+          <a href="#gallery">Gallery</a>
+        </nav>
+
+        <nav class="footer-column" aria-label="Bookings">
+          <h3>Bookings</h3>
+          <a href="/my-bookings">My bookings</a>
+          <a href="/login">Login</a>
+          <a href="/register">Create an account</a>
+        </nav>
+
+        <nav class="footer-column" aria-label="Salon">
+          <h3>Salon</h3>
+          <a href="#services">Hair services</a>
+          <a href="#about">Our story</a>
+          <a href="#home">Back to top</a>
+        </nav>
+      </div>
+
+      <div class="footer-bottom">
+        <p>© 2026 Lustre Salon. All rights reserved.</p>
+      </div>
+    </footer>
+
+    <script define:vars={{ isLoggedIn: !!currentUser }}>
+      const navbar = document.querySelector('.navbar');
+      const hero = document.querySelector('.hero');
+
+      function updateNavbarState() {
+        navbar.classList.toggle('navbar--compact', hero.getBoundingClientRect().bottom <= 0);
+      }
+
+      window.addEventListener('scroll', updateNavbarState, { passive: true });
+      updateNavbarState();
+
+      const gallerySection = document.querySelector('.gallery');
+      const galleryContainer = document.querySelector('.gallery-container');
+      const galleryTrack = document.querySelector('.gallery-track');
+      const galleryCards = [...galleryTrack.querySelectorAll('.gallery-card')];
+      const galleryCount = document.getElementById('galleryCount');
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let activeGalleryIndex = 0;
+      let galleryTimer;
+
+      function updateGallery() {
+        const activeCard = galleryCards[activeGalleryIndex];
+        const gap = Number.parseFloat(window.getComputedStyle(galleryTrack).gap) || 0;
+        const offset = (galleryContainer.clientWidth - activeCard.offsetWidth) / 2
+          - activeGalleryIndex * (activeCard.offsetWidth + gap);
+
+        galleryTrack.style.transform = `translateX(${offset}px)`;
+        galleryCards.forEach((card, index) => {
+          card.classList.toggle('active', index === activeGalleryIndex);
+        });
+        galleryCount.textContent = `${String(activeGalleryIndex + 1).padStart(2, '0')} / ${String(galleryCards.length).padStart(2, '0')}`;
+      }
+
+      function moveGallery(direction) {
+        activeGalleryIndex = (activeGalleryIndex + direction + galleryCards.length) % galleryCards.length;
+        updateGallery();
+      }
+
+      function stopGalleryAutoplay() {
+        window.clearInterval(galleryTimer);
+        galleryTimer = undefined;
+      }
+
+      function startGalleryAutoplay() {
+        if (prefersReducedMotion || galleryTimer) return;
+        galleryTimer = window.setInterval(() => moveGallery(1), 3500);
+      }
+
+      document.getElementById('galleryPrev').addEventListener('click', () => moveGallery(-1));
+      document.getElementById('galleryNext').addEventListener('click', () => moveGallery(1));
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          stopGalleryAutoplay();
+        } else {
+          startGalleryAutoplay();
+        }
+      });
+      window.addEventListener('resize', updateGallery);
+      updateGallery();
+      startGalleryAutoplay();
+
+      const serviceFilterButtons = [...document.querySelectorAll('.service-filter')];
+      const serviceCards = [...document.querySelectorAll('.service-card')];
+
+      serviceFilterButtons.forEach((button) => {
+        button.addEventListener('click', () => {
+          const selectedCategory = button.dataset.filter;
+
+          serviceFilterButtons.forEach((filterButton) => {
+            const isActive = filterButton === button;
+            filterButton.classList.toggle('active', isActive);
+            filterButton.setAttribute('aria-pressed', String(isActive));
+          });
+
+          serviceCards.forEach((card) => {
+            card.hidden = selectedCategory !== 'all' && card.dataset.category !== selectedCategory;
+          });
+        });
+      });
+
+      // State Cart dengan Grouping (Quantity)
+      let cart = [];
+
+      const cartItemsEl = document.getElementById('cartItems');
+      const cartCountEl = document.getElementById('cart-count');
+      const totalPriceEl = document.getElementById('totalPrice');
+      const cartPopup = document.getElementById('cartPopup');
+      const cartOverlay = document.getElementById('cartOverlay');
+
+      function openCart() {
+        cartPopup.classList.add('active');
+        cartOverlay.classList.add('active');
+        cartPopup.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('cart-open');
+      }
+
+      function closeCart() {
+        cartPopup.classList.remove('active');
+        cartOverlay.classList.remove('active');
+        cartPopup.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('cart-open');
+      }
+
+      cartOverlay.addEventListener('click', closeCart);
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeCart();
+      });
+
+      function renderCart() {
+        if (cart.length === 0) {
+          cartItemsEl.innerHTML = '<p class="empty-cart">Keranjang booking masih kosong.</p>';
+          cartCountEl.innerText = '0';
+          totalPriceEl.innerText = 'Rp0';
+          return;
+        }
+
+        let totalQty = 0;
+        let totalAmount = 0;
+        cartItemsEl.innerHTML = '';
+
+        cart.forEach((item, idx) => {
+          totalQty += item.qty;
+          totalAmount += item.price * item.qty;
+
+          const div = document.createElement('div');
+          div.className = 'cart-item';
+          div.innerHTML = `
+            <img class="cart-item-image" src="${item.image || '/images/logo.png'}" alt="" />
+            <div class="cart-item-details">
+              <div class="cart-item-heading">
+                <h4>${item.name}</h4>
+                <button class="delete-item" data-idx="${idx}" aria-label="Remove ${item.name}">
+                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+              </div>
+              <p class="cart-item-price">Rp${(item.price * item.qty).toLocaleString('id-ID')}</p>
+              <div class="qty-controls">
+                <button class="qty-btn minus" data-idx="${idx}" aria-label="Kurangi jumlah ${item.name}">-</button>
+                <span>${item.qty}</span>
+                <button class="qty-btn plus" data-idx="${idx}" aria-label="Tambah jumlah ${item.name}">+</button>
+              </div>
+            </div>
+          `;
+          cartItemsEl.appendChild(div);
+        });
+
+        cartCountEl.innerText = totalQty;
+        totalPriceEl.innerText = 'Rp' + totalAmount.toLocaleString('id-ID');
+      }
+
+      // Tambah item ke cart (digabung jika sudah ada)
+      document.querySelectorAll('.cart-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation(); // Supaya tidak memicu modal deskripsi
+          const id = btn.dataset.id;
+          const name = btn.dataset.name;
+          const price = Number(btn.dataset.price);
+          const image = btn.dataset.image;
+
+          const existing = cart.find((i) => i.id === id);
+          if (existing) {
+            existing.qty += 1;
+          } else {
+            cart.push({ id, name, price, image, qty: 1 });
+          }
+
+          renderCart();
+          openCart();
+        });
+      });
+
+      // Tombol +, -, dan hapus di cart
+      cartItemsEl.addEventListener('click', (e) => {
+        const idx = e.target.closest('button')?.dataset.idx;
+        if (idx === undefined) return;
+
+        if (e.target.closest('.plus')) cart[idx].qty += 1;
+        if (e.target.closest('.minus')) {
+          cart[idx].qty -= 1;
+          if (cart[idx].qty <= 0) cart.splice(idx, 1);
+        }
+        if (e.target.closest('.delete-item')) cart.splice(idx, 1);
+
+        renderCart();
+      });
+
+      // Modal Deskripsi Layanan saat kartu diklik
+      const descModal = document.getElementById('descModal');
+      document.querySelectorAll('.service-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          document.getElementById('modalTitle').innerText = card.dataset.name;
+          document.getElementById('modalDuration').innerText = 'Durasi: ' + card.dataset.duration;
+          document.getElementById('modalDesc').innerText = card.dataset.desc;
+          document.getElementById('modalPrice').innerText = 'Rp' + Number(card.dataset.price).toLocaleString('id-ID');
+          descModal.classList.add('active');
+        });
+      });
+      document.getElementById('closeDesc').onclick = () => descModal.classList.remove('active');
+
+      // Buka/Tutup Cart
+      document.getElementById('cart-icon').onclick = (e) => { e.preventDefault(); openCart(); };
+      document.getElementById('closeCart').onclick = closeCart;
+
+      // Checkout & Pembayaran Midtrans (dengan proteksi anti-spam klik)
+      const checkoutBtn = document.getElementById('checkoutBtn');
+
+      checkoutBtn.onclick = async () => {
+        if (!isLoggedIn) {
+          alert('Silakan login terlebih dahulu untuk melakukan booking!');
+          window.location.href = '/login';
+          return;
+        }
+        if (cart.length === 0) return alert('Keranjang masih kosong!');
+
+        const booking_date = document.getElementById('bookingDate').value;
+        const booking_time = document.getElementById('bookingTime').value;
+        if (!booking_date) return alert('Pilih tanggal kedatangan terlebih dahulu!');
+
+        // Kunci tombol agar tidak bisa di-spam klik
+        checkoutBtn.disabled = true;
+        checkoutBtn.innerText = 'Memproses Pembayaran...';
+        checkoutBtn.style.opacity = '0.6';
+        checkoutBtn.style.cursor = 'not-allowed';
+
+        const resetButton = () => {
+          checkoutBtn.disabled = false;
+          checkoutBtn.innerText = 'Bayar & Konfirmasi Booking';
+          checkoutBtn.style.opacity = '1';
+          checkoutBtn.style.cursor = 'pointer';
+        };
+
+        try {
+          const total_price = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+
+          const res = await fetch('/api/checkout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: cart, total_price, booking_date, booking_time }),
+          });
+
+          const data = await res.json();
+          if (!res.ok) {
+            alert(data.error || 'Terjadi kesalahan');
+            resetButton();
+            return;
+          }
+
+          closeCart();
+          resetButton();
+
+          // Munculkan Pop-up Pembayaran Midtrans Snap
+          window.snap.pay(data.token, {
+            onSuccess: async function (result) {
+              await fetch('/api/midtrans-webhook', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: data.bookingId, transaction_status: 'settlement' }),
+              });
+              alert('Pembayaran berhasil! ID Booking: ' + data.bookingId);
+              window.location.href = '/my-bookings';
+            },
+            onPending: function () {
+              alert('Menunggu pembayaran. Cek status di menu Pesanan Saya.');
+              window.location.href = '/my-bookings';
+            },
+            onError: function () {
+              alert('Pembayaran gagal!');
+            },
+          });
+        } catch (err) {
+          alert('Koneksi terganggu, silakan coba lagi.');
+          resetButton();
+        }
+      };
+    </script>
+    <script>
+      import { createClient } from '@supabase/supabase-js';
+
+      type Testimonial = {
+        id: number | string;
+        customer_name: string;
+        rating: number;
+        comment: string;
+        created_at: string;
+      };
+
+      const testimonialSection = document.getElementById('testimonials')!;
+      const testimonialGrid = testimonialSection.querySelector('.testimonial-grid')!;
+      const testimonialsEmpty = document.getElementById('testimonialsEmpty')!;
+      const reviewForm = document.getElementById('reviewForm') as HTMLFormElement | null;
+      const reviewName = document.getElementById('reviewName') as HTMLInputElement | null;
+      const reviewStatus = document.getElementById('reviewStatus');
+      const reviewSubmit = reviewForm?.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+      const supabase = createClient(
+        testimonialSection.dataset.supabaseUrl!,
+        testimonialSection.dataset.supabaseAnonKey!,
+      );
+
+      function addTestimonial(testimonial: Testimonial) {
+        const testimonialId = String(testimonial.id);
+        const existingCard = [...testimonialGrid.querySelectorAll<HTMLElement>('.testimonial-card')]
+          .some((card) => card.dataset.testimonialId === testimonialId);
+        if (existingCard) return;
+
+        const rating = Math.min(5, Math.max(0, Number(testimonial.rating)));
+        const card = document.createElement('article');
+        card.className = 'testimonial-card';
+        card.dataset.testimonialId = testimonialId;
+
+        const stars = document.createElement('div');
+        stars.className = 'stars';
+        stars.setAttribute('role', 'img');
+        stars.setAttribute('aria-label', `${rating} out of 5 stars`);
+        for (let index = 0; index < rating; index += 1) {
+          const star = document.createElement('i');
+          star.className = 'fa-solid fa-star';
+          star.setAttribute('aria-hidden', 'true');
+          stars.appendChild(star);
+        }
+
+        const comment = document.createElement('blockquote');
+        comment.textContent = testimonial.comment;
+        const author = document.createElement('p');
+        author.className = 'testimonial-author';
+        author.textContent = testimonial.customer_name;
+        card.append(stars, comment, author);
+        testimonialGrid.prepend(card);
+        while (testimonialGrid.querySelectorAll('.testimonial-card').length > 6) {
+          testimonialGrid.lastElementChild?.remove();
+        }
+        testimonialsEmpty.hidden = true;
+      }
+
+      document.getElementById('openReviewForm')?.addEventListener('click', () => {
+        if (!reviewForm || !reviewName) return;
+        reviewForm.hidden = false;
+        reviewName.focus();
+      });
+      document.getElementById('cancelReviewForm')?.addEventListener('click', () => {
+        if (!reviewForm || !reviewStatus) return;
+        reviewForm.hidden = true;
+        reviewStatus.textContent = '';
+      });
+
+      if (reviewForm && reviewName && reviewStatus && reviewSubmit) {
+        const initialReviewName = reviewName.value;
+        reviewForm.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          reviewSubmit.disabled = true;
+          reviewStatus.textContent = 'Mengirim ulasan...';
+
+          try {
+            const response = await fetch('/api/testimonials', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                rating: Number((document.getElementById('reviewRating') as HTMLSelectElement).value),
+                comment: (document.getElementById('reviewComment') as HTMLTextAreaElement).value,
+              }),
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Gagal mengirim ulasan.');
+
+            if (result.testimonial) addTestimonial(result.testimonial);
+            reviewForm.reset();
+            reviewName.value = initialReviewName;
+            reviewStatus.textContent = 'Terima kasih! Ulasan Anda berhasil dikirim.';
+          } catch (error) {
+            reviewStatus.textContent = error instanceof Error ? error.message : 'Gagal mengirim ulasan.';
+          } finally {
+            reviewSubmit.disabled = false;
+          }
+        });
+      }
+
+      supabase
+        .channel('testimonials-realtime')
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'testimonials' },
+          (payload) => addTestimonial(payload.new as Testimonial),
+        )
+        .subscribe((status) => {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            console.error('Supabase testimonials realtime subscription failed:', status);
+          }
+        });
+    </script>
+  </body>
 </html>
